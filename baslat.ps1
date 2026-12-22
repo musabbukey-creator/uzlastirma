@@ -48,7 +48,12 @@ if ($Kur) {
   $yerler = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'))
   foreach ($yer in $yerler) {
     try {
-      $lnk = $sh.CreateShortcut((Join-Path $yer ($ad + '.lnk')))
+      $yol = Join-Path $yer ($ad + '.lnk')
+      if (Test-Path $yol) {
+        $eski = $sh.CreateShortcut($yol)
+        if ($eski.Arguments -notlike '*baslat.ps1*') { $yol = Join-Path $yer ($ad + ' (Guncel).lnk') }
+      }
+      $lnk = $sh.CreateShortcut($yol)
       $lnk.TargetPath = $ps
       $lnk.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'baslat.ps1') + '"'
       $lnk.WorkingDirectory = $dir

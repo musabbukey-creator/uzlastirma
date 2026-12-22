@@ -2,7 +2,7 @@
 param([switch]$Kur)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$BASE = 'https://musabbukey-creator.github.io/musab-b-key/'
+$BASE = 'https://musabbukey-creator.github.io/uzlastirma/'
 $dir = Join-Path $env:LOCALAPPDATA 'UzlastirmaOfisi'
 $html = Join-Path $dir 'index.html'
 $surumDosya = Join-Path $dir 'surum.txt'

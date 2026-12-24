@@ -14,11 +14,38 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 function Mesaj($metin, $baslik) {
   try { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show($metin, $baslik) } catch { Write-Host $metin }
 }
-function Indir($rel, $hedef, $iz) {
-  $tmp = "$hedef.yeni"
-  Invoke-WebRequest -UseBasicParsing -Uri ($BASE + $rel + '?v=' + $iz) -OutFile $tmp -TimeoutSec 300
-  Move-Item -Force $tmp $hedef
+# Guncelleme guvenligi: surum.json yayinci anahtariyla imzalidir (RSA-SHA256). Imza bu dosyaya gomulu
+# acik anahtarlardan biriyle dogrulanmazsa guncelleme REDDEDILIR. Her dosya once ".yeni" adiyla iner, SHA-256
+# ozeti imzali listedekiyle tutmazsa atilir; eski surum calismaya devam eder. Onceki program index_onceki.html.
+$ACIK = @(@('w2UyeFHNfvlaPOQgaL9AKkJrhgOMh8ZWDkak5rWk8mG93HkpfZW6UkFnphX1HZI9RRZ1R3fx/ES+a+WgPSKEyo2yw5QoOK4jYjlQvY76oyZNS4I/wO46UMx+apAqzqY2A9QSBJ9IjgoqQTyEp/JH0K49wnEOJGcW0EwOjvmhv0HtIuNxGe56TNnMxsnAmbnH5VB+T/wCGgUTMbqqpJ2GOObw0EMf6Uo31Gg1SEUlbXC7cj2xEXqvydz0MJwOipl+T/mV01XSqBkbNYOUwBtROD8bGh/4SggEEt2hwEU4vQ8MQJNnN+eHi2eyC5G+FM5N2SSTgonZUjtjCcJsEMXAqCRAZXs4CO/DU6fCRtVHKSPfKYPOOIWSbNkzF4WVWAwQJCR1Yl4AMH7xZ+wu5qGM83NkSLjTUYg6eoJDp2gqmxDVxQOSNs8x+jxrd5MXnTokNWRhHsB5C06W5ebqWLMkHFhltmg9mZGwOaIU3J9pfOLUNIlw2c0G8tPAEJ9vjn1v', 'AQAB'), @('p48pxvM4+CRlQOctHfFPl3LQBAJ4p4BCWORp+AF7MO9s58H9ahFoQ4SGuaGDJyccHgf7mffC3ENJeVjuPYsvUNImBth/Ne/GiLkoI3+CiGTr59UOtdO6rovoxvSAe5byFWl65lRUHfUvMNyc7Ky1Abz+L2QGrwv4Q1f6KKDYSwyrIwhRHEFOAsCykpJK4TB2V+vmn7QTCNX/1wA1dLvuYsYb/AkYuS/IVBEWRvOF1xxXixFf5he4IpP1Bkd2jGQL21d7y9CP6U/nkDpfhJQyzU71FZT3zGVrjCegK1a3NmswbuqoBIg9JNFV4lbUWIzEvmlAVxQdUzt/jrfjnIJU1+3fQjs5f9D2nNUjBcP6N5nMNDIWxnb7f4gcbyuw9wI45HBtEGDPv/zBJExrvHBFQ7WNLBEUoWtcvxcOI+5KF+/p4dqwdiUf0MInQako6WhlJm25IzAB+eFit4okdgntL+CxrDFji1UYAvjjXuO2BPGab5rgv9CiqL9rxClwPGN/', 'AQAB'))
+$SIMGEOZET = ''
+function Ozet($yol) { (Get-FileHash -LiteralPath $yol -Algorithm SHA256).Hash.ToLower() }
+function ImzaDogru($metin, $imza) {
+  $veri = [Text.Encoding]::UTF8.GetBytes($metin)
+  $sig = [Convert]::FromBase64String($imza)
+  foreach ($a in $ACIK) {
+    try {
+      $p = New-Object Security.Cryptography.RSAParameters
+      $p.Modulus = [Convert]::FromBase64String($a[0]); $p.Exponent = [Convert]::FromBase64String($a[1])
+      $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+      $rsa.ImportParameters($p)
+      if ($rsa.VerifyData($veri, 'SHA256', $sig)) { return $true }
+    } catch {}
+    try {
+      $r2 = [Security.Cryptography.RSA]::Create(); $r2.ImportParameters($p)
+      if ($r2.VerifyData($veri, $sig, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
+    } catch {}
+  }
+  return $false
 }
+function Indir($rel, $hedef, $iz, $beklenen) {
+  $tmp = "$hedef.yeni"
+  if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+  Invoke-WebRequest -UseBasicParsing -Uri ($BASE + $rel + '?v=' + $iz) -OutFile $tmp -TimeoutSec 300
+  if ($beklenen -and ((Ozet $tmp) -ne $beklenen)) { Remove-Item -LiteralPath $tmp -Force; throw ($rel + ' bozuk indi (ozet tutmadi).') }
+  return $tmp
+}
+function Zaman($s) { $m = [regex]::Match([string]$s, '\+(\d{12})$'); if ($m.Success) { [int64]$m.Groups[1].Value } else { [int64]0 } }
 
 # Guncelleme
 try {
@@ -26,11 +53,20 @@ try {
   $yerel = ''
   if (Test-Path $surumDosya) { $yerel = (Get-Content $surumDosya -Raw).Trim() }
   if ($j.surum -and (($j.surum -ne $yerel) -or -not (Test-Path $html))) {
-    if ($Kur) { Write-Host "Program indiriliyor (yaklasik 9 MB)..." }
-    Indir 'index.html' $html $j.surum
-    if ((Get-Item $html).Length -lt 1000000) { throw 'Program dosyasi eksik indi.' }
-    Indir 'uzlastirma.ico' (Join-Path $dir 'uzlastirma.ico') $j.surum
-    Indir 'baslat.ps1' (Join-Path $dir 'baslat.ps1') $j.surum
+    $d = $j.dosyalar
+    if (-not $d -or -not $j.imza) { throw 'Guncelleme imzasiz, reddedildi.' }
+    $metin = 'rida-guncelleme-v1' + "`n" + $j.surum + "`n" + 'index.html=' + $d.'index.html' + "`n" + 'baslat.ps1=' + $d.'baslat.ps1' + "`n" + 'uzlastirma.ico=' + $d.'uzlastirma.ico' + "`n" + 'simge=' + $d.simge + "`n"
+    if (-not (ImzaDogru $metin $j.imza)) { throw 'Guncelleme imzasi dogrulanamadi, reddedildi.' }
+    if ((Test-Path $html) -and ((Zaman $j.surum) -lt (Zaman $yerel))) { throw 'Eski bir surum gonderildi, reddedildi.' }
+    if ($Kur) { Write-Host "Program indiriliyor (yaklasik 10 MB)..." }
+    $tHtml = Indir 'index.html' $html $j.surum $d.'index.html'
+    $tIco = Indir 'uzlastirma.ico' (Join-Path $dir 'uzlastirma.ico') $j.surum $d.'uzlastirma.ico'
+    $tBas = Indir 'baslat.ps1' (Join-Path $dir 'baslat.ps1') $j.surum $d.'baslat.ps1'
+    if (Test-Path $html) { Copy-Item -LiteralPath $html -Destination (Join-Path $dir 'index_onceki.html') -Force }
+    Move-Item -Force $tHtml $html
+    Move-Item -Force $tIco (Join-Path $dir 'uzlastirma.ico')
+    Move-Item -Force $tBas (Join-Path $dir 'baslat.ps1')
+    $SIMGEOZET = [string]$d.simge
     Set-Content -Path $surumDosya -Value $j.surum -Encoding ASCII
   }
 } catch {
@@ -42,7 +78,7 @@ try {
 
 # Simge: adi icerige gore degisir (Windows simge onbellegi eski resmi gostermesin)
 $ikon = Join-Path $dir $SIMGE
-if (-not (Test-Path $ikon)) { try { Indir $SIMGE $ikon 'x' } catch {} }
+if ((-not (Test-Path $ikon)) -and $SIMGEOZET) { try { $tS = Indir $SIMGE $ikon 'x' $SIMGEOZET; Move-Item -Force $tS $ikon } catch {} }
 if (-not (Test-Path $ikon)) { $ikon = Join-Path $dir 'uzlastirma.ico' }
 $ikonYeri = $ikon + ',0'
 # Var olan kisayollar (yalniz bu baslaticiyi acanlar): yeni simge ve yeni ad.
